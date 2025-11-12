@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Study Partner Finder — Firebase</title>
+<style>
+:root{--accent:#6c5ce7;--bg:#0f1724;--card:#0b1220;--muted:#9aa4b2}
+*{box-sizing:border-box;font-family:Inter,ui-sans-serif,system-ui,Arial;margin:0}
+body{background:linear-gradient(180deg,#071027 0%, #08182b 100%);color:#e6eef6;min-height:100vh;padding:20px}
+.container{max-width:1100px;margin:0 auto}
+header{display:flex;align-items:center;justify-content:space-between;margin-bottom:18px}
+h1{font-size:20px;color:var(--accent)}
+.card{background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));border-radius:12px;padding:16px;margin-bottom:16px;box-shadow:0 6px 20px rgba(3,10,18,0.6)}
+.flex{display:flex;gap:12px}
+.col{flex:1}
+label{display:block;font-size:13px;color:var(--muted);margin-bottom:6px}
+input,select,button,textarea{width:100%;padding:10px;border-radius:8px;border:1px solid rgba(255,255,255,0.06);background:transparent;color:inherit}
+button{cursor:pointer;background:var(--accent);border:none;color:white;font-weight:600}
+button:disabled{background:gray;cursor:not-allowed}
+.small{font-size:13px;color:var(--muted)}
+#peers{max-height:200px;overflow:auto;margin-top:8px}
+.peer{padding:8px;border-radius:8px;margin-bottom:8px;background:rgba(255,255,255,0.02);display:flex;justify-content:space-between;align-items:center}
+.chatbox{height:300px;overflow:auto;padding:12px;border-radius:8px;background:rgba(0,0,0,0.2)}
+.msg{margin-bottom:10px}
+.msg.me{text-align:right}
+.toolbar{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
+canvas{border-radius:8px;background:white;display:block;cursor:crosshair}
+footer{margin-top:18px;color:var(--muted);font-size:13px;text-align:center}
+@media(max-width:800px){.flex{flex-direction:column}}
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <h1>Study Partner Finder — Firebase</h1>
+    <div class="small" id="authStatus">Signing in...</div>
+  </header>
+
+  <!-- Profile -->
+  <section class="card">
+    <div class="flex">
+      <div style="flex:0.9">
+        <label>Your name</label>
+        <input id="name" placeholder="e.g. Princy" />
+      </div>
+      <div style="flex:0.7">
+        <label>Class</label>
+        <select id="classSelect"><option>9</option><option>10</option><option>11</option><option>12</option></select>
+      </div>
+    </div>
+    <div style="margin-top:12px" class="flex">
+      <div class="col">
+        <label>Subject</label>
+        <select id="subject"><option>Mathematics</option><option>Science</option><option>English</option><option>Social Science</option></select>
+      </div>
+      <div class="col">
+        <label>Chapter</label>
+        <input id="chapter" placeholder="e.g. Motion, The Fun They Had" />
+      </div>
+      <div style="flex:0.6">
+        <label>Study time</label>
+        <select id="timePref"><option>Morning</option><option>Afternoon</option><option>Evening</option><option>Night</option></select>
+      </div>
+    </div>
+    <div style="margin-top:12px;display:flex;gap:8px;align-items:center">
+      <button id="announce" disabled>Make Me Available (Match)</button>
+      <button id="stop" style="background:transparent;border:1px solid rgba(255,255,255,0.06);color:var(--accent)">Stop</button>
+      <div style="margin-left:auto" class="small">Status: <span id="status">Offline</span></div>
+    </div>
+    <div id="peers"></div>
+  </section>
+
+  <!-- Chat + Whiteboard -->
+  <section class="card flex">
+    <div style="flex:0.6">
+      <h3 style="color:var(--muted);margin-bottom:8px">Live Chat</h3>
+      <div class="chatbox" id="chat"></div>
+      <div style="display:flex;gap:8px;margin-top:8px">
+        <input id="msg" placeholder="Type message" />
+        <button id="send">Send</button>
+      </div>
+    </div>
+    <div style="flex:0.4">
+      <h3 style="color:var(--muted);margin-bottom:8px">Shared Whiteboard</h3>
+      <canvas id="board" width="420" height="300"></canvas>
+      <div class="toolbar">
+        <label>Color: <input type="color" id="penColor" value="#000000"></label>
+        <label>Size: <input type="number" id="penSize" min="1" max="20" value="2" style="width:60px"></label>
+        <button id="undo">Undo</button>
+        <button id="redo">Redo</button>
+        <button id="clear">Clear</button>
+      </div>
+    </div>
+  </section>
+
+  <footer class="card small">Firebase-powered prototype — real-time across devices ✨</footer>
+</div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/12.3.0/firebase-app.js";
+import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/12.3.0/firebase-auth.js";
+import { getDatabase, ref, set, remove, push, onChildAdded, onChildRemoved, onDisconnect } from "https://www.gstatic.com/firebasejs/12.3.0/firebase-database.js";
+
+// Firebase config
+const firebaseConfig = {
+  apiKey: "AIzaSyBJexaEnIsQMPMPmMxfUpjaCegE-LILgEI",
+  authDomain: "helpin-c39ec.firebaseapp.com",
+  databaseURL: "https://helpin-c39ec-default-rtdb.firebaseio.com",
+  projectId: "helpin-c39ec",
+  storageBucket: "helpin-c39ec.appspot.com",
+  messagingSenderId: "578543447833",
+  appId: "1:578543447833:web:0397f7ce974ef99a445f88",
+  measurementId: "G-PSPDQZCQ4Y"
+};
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getDatabase(app);
+
+// DOM elements
+const authStatus = document.getElementById("authStatus");
+const nameIn = document.getElementById("name");
+const classSelect = document.getElementById("classSelect");
+const subject = document.getElementById("subject");
+const chapter = document.getElementById("chapter");
+const timePref = document.getElementById("timePref");
+const announceBtn = document.getElementById("announce");
+const stopBtn = document.getElementById("stop");
+const peersDiv = document.getElementById("peers");
+const statusSpan = document.getElementById("status");
+const chatDiv = document.getElementById("chat");
+const msgIn = document.getElementById("msg");
+const sendBtn = document.getElementById("send");
+
+// Whiteboard elements
+const canvas = document.getElementById("board"); 
+const ctx = canvas.getContext("2d");
+const penColor = document.getElementById("penColor");
+const penSize = document.getElementById("penSize");
+const undoBtn = document.getElementById("undo");
+const redoBtn = document.getElementById("redo");
+const clearBtn = document.getElementById("clear");
+
+let uid = null;
+let matchedWith = null;
+let drawing = false;
+let undoStack = [];
+let redoStack = [];
+
+// --- Firebase Auth ---
+signInAnonymously(auth).catch(console.error);
+onAuthStateChanged(auth, (user) => {
+  if (user) {
+    uid = user.uid;
+    authStatus.textContent = "Signed in ✔";
+    announceBtn.disabled = false;
+  }
+});
+
+// --- Profile ---
+function makeProfile() {
+  return {
+    uid,
+    name: nameIn.value || ("User-" + uid.slice(-4)),
+    cls: classSelect.value,
+    subject: subject.value,
+    chapter: chapter.value || "General",
+    timePref: timePref.value,
+    ts: Date.now()
+  };
+}
+
+// --- Announce availability ---
+announceBtn.addEventListener("click", async () => {
+  if (!uid) return alert("Not signed in yet");
+  const p = makeProfile();
+  const availRef = ref(db, "availableUsers/" + uid);
+  try {
+    await set(availRef, p);
+    onDisconnect(availRef).remove();
+    statusSpan.textContent = "Available";
+  } catch(err){
+    console.error(err);
+    alert("Could not make available");
+  }
+});
+
+// --- Stop ---
+stopBtn.addEventListener("click", async () => {
+  if(!uid) return;
+  const availRef = ref(db, "availableUsers/" + uid);
+  await remove(availRef);
+
+  if(matchedWith){
+    await remove(ref(db, "chats/" + roomId()));
+    await remove(ref(db, "boards/" + roomId()));
+    matchedWith = null;
+  }
+
+  statusSpan.textContent = "Offline";
+  peersDiv.innerHTML = "";
+  chatDiv.innerHTML = "";
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  undoStack = [];
+  redoStack = [];
+});
+
+// --- Watch peers ---
+onChildAdded(ref(db, "availableUsers"), (snap)=>{
+  const p = snap.val();
+  if(!p || p.uid===uid) return;
+  const age = Date.now() - (p.ts||0);
+  if(age>5*60*1000) return;
+  addPeer(p);
+});
+onChildRemoved(ref(db,"availableUsers"), (snap)=>{
+  const el = document.getElementById("peer-"+snap.key);
+  if(el) el.remove();
+});
+
+// --- Add peer ---
+function addPeer(p){
+  if(document.getElementById("peer-"+p.uid)) return;
+  const el = document.createElement("div");
+  el.className="peer"; el.id="peer-"+p.uid;
+  el.innerHTML = `<div><strong>${p.name}</strong><div class="small">${p.subject} • ${p.chapter} • ${p.timePref}</div></div>`;
+  const btn = document.createElement("button");
+  btn.textContent="Match";
+  btn.onclick = async ()=>{
+    matchedWith = p.uid;
+    chatDiv.innerHTML="";
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    undoStack = []; redoStack = [];
+
+    await remove(ref(db, "chats/" + roomId()));
+    await remove(ref(db, "boards/" + roomId()));
+
+    listenMessages();
+    listenBoard();
+    appendSystem("Matched with "+p.name);
+    statusSpan.textContent="Matched";
+  };
+  el.appendChild(btn);
+  peersDiv.appendChild(el);
+}
+
+// --- Chat ---
+sendBtn.addEventListener("click",()=>{
+  if(!matchedWith) return alert("Not matched");
+  const text = msgIn.value.trim(); if(!text) return;
+  push(ref(db,"chats/"+roomId()),{from:uid,text,ts:Date.now()});
+  msgIn.value="";
+});
+function listenMessages(){
+  onChildAdded(ref(db,"chats/"+roomId()),(snap)=>{
+    const m = snap.val();
+    appendMsg(m.from===uid?"Me":"Partner",m.text,m.from===uid);
+  });
+}
+function roomId(){
+  return uid < matchedWith ? uid+"_"+matchedWith : matchedWith+"_"+uid;
+}
+function appendMsg(who,text,me=false){
+  const d = document.createElement("div");
+  d.className="msg "+(me?"me":"");
+  d.innerHTML=`<div style="display:inline-block;max-width:85%"><strong>${who}:</strong> ${text}</div>`;
+  chatDiv.appendChild(d); chatDiv.scrollTop=chatDiv.scrollHeight;
+}
+function appendSystem(text){
+  const d = document.createElement("div"); d.className="msg";
+  d.innerHTML=`<div class="small">— ${text}</div>`;
+  chatDiv.appendChild(d); chatDiv.scrollTop=chatDiv.scrollHeight;
+}
+
+// --- Whiteboard ---
+canvas.addEventListener("pointerdown",(e)=>{
+  drawing=true;
+  ctx.beginPath();
+  ctx.moveTo(e.offsetX,e.offsetY);
+  pushBoard({t:"begin",x:e.offsetX,y:e.offsetY,color:penColor.value,size:penSize.value});
+});
+canvas.addEventListener("pointermove",(e)=>{
+  if(!drawing) return;
+  ctx.lineTo(e.offsetX,e.offsetY);
+  ctx.strokeStyle=penColor.value;
+  ctx.lineWidth=penSize.value;
+  ctx.stroke();
+  pushBoard({t:"stroke",x:e.offsetX,y:e.offsetY,color:penColor.value,size:penSize.value});
+});
+canvas.addEventListener("pointerup",()=>{
+  drawing=false;
+  pushBoard({t:"end"});
+  saveUndo();
+});
+
+clearBtn.onclick=()=>{
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  pushBoard({t:"clear"});
+  saveUndo();
+};
+
+// Undo/Redo stack
+function saveUndo(){
+  undoStack.push(canvas.toDataURL());
+  if(undoStack.length>50) undoStack.shift();
+  redoStack = [];
+}
+undoBtn.onclick=()=>{
+  if(undoStack.length>1){
+    redoStack.push(undoStack.pop());
+    let img = new Image();
+    img.src = undoStack[undoStack.length-1];
+    img.onload = ()=>{ctx.clearRect(0,0,canvas.width,canvas.height);ctx.drawImage(img,0,0);}
+  }
+}
+redoBtn.onclick=()=>{
+  if(redoStack.length>0){
+    let img = new Image();
+    img.src = redoStack.pop();
+    img.onload = ()=>{ctx.clearRect(0,0,canvas.width,canvas.height);ctx.drawImage(img,0,0);}
+    undoStack.push(img.src);
+  }
+}
+
+// --- Firebase board ---
+function pushBoard(cmd){
+  if(!matchedWith) return;
+  push(ref(db,"boards/"+roomId()),cmd);
+}
+function listenBoard(){
+  onChildAdded(ref(db,"boards/"+roomId()),(snap)=>{applyBoardEvent(snap.val());});
+}
+function applyBoardEvent(cmd){
+  if(cmd.t==="begin"){ctx.beginPath();ctx.moveTo(cmd.x,cmd.y);ctx.strokeStyle=cmd.color; ctx.lineWidth=cmd.size;}
+  else if(cmd.t==="stroke"){ctx.lineTo(cmd.x,cmd.y);ctx.strokeStyle=cmd.color; ctx.lineWidth=cmd.size; ctx.stroke();}
+  else if(cmd.t==="clear"){ctx.clearRect(0,0,canvas.width,canvas.height);}
+}
+</script>
+</body>
+</html>
